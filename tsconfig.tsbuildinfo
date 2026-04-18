@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/globe.d.ts","./src/main.tsx","./src/components/flightglobe.tsx","./src/data/airports.ts","./src/lib/flightplanning.ts","./src/lib/random.ts","./src/lib/types.ts"],"version":"5.9.3"}
