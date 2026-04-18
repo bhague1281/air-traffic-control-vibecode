@@ -71,6 +71,31 @@ export type AdjustmentResult = {
   score: number;
 };
 
+export type AdvisoryAction = {
+  kind: "maintain" | "altitude" | "timing" | "routing";
+  label: string;
+  detail: string;
+};
+
+export type CoordinationAdvisory = {
+  flightId: string;
+  callsign: string;
+  route: string;
+  status: "cleared" | "needs-coordination";
+  severity: "medium" | "high";
+  timeWindow: string;
+  conflictCountBefore: number;
+  conflictCountAfter: number;
+  otherAction: AdvisoryAction;
+  outcome: string;
+};
+
+export type ResolutionPlaybook = {
+  incomingSummary: string;
+  incomingActions: AdvisoryAction[];
+  impactedFlights: CoordinationAdvisory[];
+};
+
 export type AircraftPoint = {
   id: string;
   flightId: string;

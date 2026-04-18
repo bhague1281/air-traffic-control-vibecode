@@ -1,5 +1,6 @@
-import { Suspense, lazy, startTransition, useEffect, useState } from "react";
+import { Suspense, lazy, startTransition, useEffect, useMemo, useState } from "react";
 import {
+  buildResolutionPlaybook,
   createIncomingFlight,
   createTrafficDataset,
   formatClock,
@@ -103,7 +104,21 @@ export default function App() {
     }
   }, [scenario, selectedFlightId]);
 
-  if (isInitializing || !scenario) {
+  const playbook = useMemo(() => {
+    if (!scenario) {
+      return null;
+    }
+
+    return buildResolutionPlaybook(
+      scenario.original,
+      scenario.adjusted,
+      scenario.originalConflicts,
+      scenario.adjustedConflicts,
+      traffic.flights,
+    );
+  }, [scenario, traffic.flights]);
+
+  if (isInitializing || !scenario || !playbook) {
     return (
       <div className="app-shell">
         <main className="dashboard">
@@ -392,6 +407,81 @@ export default function App() {
               <span>Arrival</span>
               <strong>{formatClock(selectedFlight.arrivalTime)} UTC</strong>
             </div>
+          </div>
+        </section>
+
+        <section className="panel-card playbook-panel">
+          <div className="panel-header">
+            <div>
+              <div className="eyebrow">Resolution playbook</div>
+              <h2>What each aircraft needs to do</h2>
+            </div>
+            <div className="route-pill">
+              {playbook.impactedFlights.length} impacted flights
+            </div>
+          </div>
+
+          <div className="playbook-summary">
+            <span className="strategy-label">Primary inbound maneuver</span>
+            <strong>{playbook.incomingSummary}</strong>
+          </div>
+
+          <div className="action-chip-row">
+            {playbook.incomingActions.map((action) => (
+              <span
+                className={`action-chip action-chip-${action.kind}`}
+                key={`${action.kind}-${action.label}`}
+              >
+                {action.label}
+              </span>
+            ))}
+          </div>
+
+          <div className="playbook-grid">
+            {playbook.impactedFlights.map((advisory) => (
+              <article
+                className={`advisory-card advisory-card-${advisory.status}`}
+                key={advisory.flightId}
+              >
+                <div className="advisory-header">
+                  <div>
+                    <span className="comparison-label">{advisory.callsign}</span>
+                    <strong>{advisory.route}</strong>
+                  </div>
+                  <span className={`status-pill status-pill-${advisory.status}`}>
+                    {advisory.status === "cleared"
+                      ? "No extra change needed"
+                      : "Secondary coordination needed"}
+                  </span>
+                </div>
+
+                <div className="advisory-metrics">
+                  <div className="advisory-metric">
+                    <span>Before</span>
+                    <strong>{advisory.conflictCountBefore}</strong>
+                  </div>
+                  <div className="advisory-metric">
+                    <span>After</span>
+                    <strong>{advisory.conflictCountAfter}</strong>
+                  </div>
+                  <div className="advisory-metric">
+                    <span>Window</span>
+                    <strong>{advisory.timeWindow}</strong>
+                  </div>
+                </div>
+
+                <div className="advisory-block">
+                  <span className="strategy-label">Other aircraft instruction</span>
+                  <strong>{advisory.otherAction.label}</strong>
+                  <span className="comparison-detail">{advisory.otherAction.detail}</span>
+                </div>
+
+                <div className="advisory-block">
+                  <span className="strategy-label">Outcome</span>
+                  <span className="comparison-detail">{advisory.outcome}</span>
+                </div>
+              </article>
+            ))}
           </div>
         </section>
       </main>

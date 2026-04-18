@@ -50,7 +50,8 @@ button {
     "hero hero"
     "globe controls"
     "globe scenario"
-    "globe selected";
+    "globe selected"
+    "playbook playbook";
   gap: 18px;
   max-width: 1600px;
   margin: 0 auto;
@@ -295,6 +296,10 @@ button {
   grid-area: selected;
 }
 
+.playbook-panel {
+  grid-area: playbook;
+}
+
 .panel-card {
   padding: 22px;
 }
@@ -461,6 +466,146 @@ button {
   margin-top: 6px;
 }
 
+.playbook-summary {
+  margin-top: 18px;
+  padding: 16px 18px;
+  border-radius: 22px;
+  background: rgba(10, 20, 37, 0.92);
+  border: 1px solid rgba(145, 182, 220, 0.1);
+}
+
+.playbook-summary strong {
+  display: block;
+  margin-top: 8px;
+  font-size: 1.08rem;
+}
+
+.action-chip-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.action-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 9px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(147, 187, 226, 0.14);
+  background: rgba(12, 24, 41, 0.84);
+  color: #dfeaf7;
+  font-size: 0.88rem;
+}
+
+.action-chip-altitude {
+  box-shadow: inset 0 0 0 1px rgba(119, 189, 255, 0.18);
+}
+
+.action-chip-timing {
+  box-shadow: inset 0 0 0 1px rgba(255, 196, 115, 0.16);
+}
+
+.action-chip-routing {
+  box-shadow: inset 0 0 0 1px rgba(119, 236, 194, 0.16);
+}
+
+.action-chip-maintain {
+  box-shadow: inset 0 0 0 1px rgba(184, 203, 221, 0.12);
+}
+
+.playbook-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.advisory-card {
+  padding: 18px;
+  border-radius: 24px;
+  border: 1px solid rgba(146, 184, 222, 0.1);
+  background: rgba(10, 20, 37, 0.92);
+}
+
+.advisory-card-cleared {
+  box-shadow: inset 0 0 0 1px rgba(113, 221, 178, 0.12);
+}
+
+.advisory-card-needs-coordination {
+  box-shadow: inset 0 0 0 1px rgba(255, 177, 92, 0.18);
+}
+
+.advisory-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.advisory-header strong {
+  display: block;
+  margin-top: 8px;
+  font-size: 1.08rem;
+}
+
+.status-pill {
+  display: inline-flex;
+  padding: 8px 12px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+  border: 1px solid rgba(146, 184, 222, 0.12);
+}
+
+.status-pill-cleared {
+  color: #94f0ca;
+  background: rgba(28, 78, 60, 0.24);
+}
+
+.status-pill-needs-coordination {
+  color: #ffc98c;
+  background: rgba(88, 53, 18, 0.28);
+}
+
+.advisory-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.advisory-metric {
+  padding: 12px;
+  border-radius: 18px;
+  background: rgba(12, 23, 40, 0.88);
+  border: 1px solid rgba(144, 182, 219, 0.08);
+}
+
+.advisory-metric span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.advisory-metric strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 1rem;
+}
+
+.advisory-block {
+  margin-top: 16px;
+}
+
+.advisory-block strong {
+  display: block;
+  margin-top: 8px;
+  font-size: 1rem;
+}
+
 .conflict-list {
   margin-top: 18px;
 }
@@ -524,7 +669,8 @@ button {
       "globe"
       "controls"
       "scenario"
-      "selected";
+      "selected"
+      "playbook";
   }
 
   .globe-card {
@@ -541,7 +687,8 @@ button {
 
   .metric-grid,
   .comparison-grid,
-  .strategy-strip {
+  .strategy-strip,
+  .playbook-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -559,11 +706,14 @@ button {
 
   .metric-grid,
   .comparison-grid,
-  .strategy-strip {
+  .strategy-strip,
+  .advisory-metrics,
+  .playbook-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .panel-header,
+  .advisory-header,
   .conflict-item,
   .detail-row {
     flex-direction: column;

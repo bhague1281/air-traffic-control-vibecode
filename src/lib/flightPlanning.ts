@@ -2,12 +2,15 @@ import { AIRPORTS } from "../data/airports";
 import { createRng, pickOne, pickWeighted, randomBetween } from "./random";
 import type {
   AdjustmentResult,
+  AdvisoryAction,
   AircraftPoint,
   Airport,
+  CoordinationAdvisory,
   FlightAnchor,
   FlightBlueprint,
   FlightConflict,
   FlightPlan,
+  ResolutionPlaybook,
 } from "./types";
 
 const EARTH_RADIUS_KM = 6371;
@@ -210,6 +213,26 @@ function createAccentColor(variant: FlightBlueprint["variant"]) {
   return "hsl(204, 76%, 70%)";
 }
 
+function formatFlightLevel(altitudeFt: number) {
+  return `FL${Math.round(altitudeFt / 100)}`;
+}
+
+function joinPhrases(items: string[]) {
+  if (items.length === 0) {
+    return "";
+  }
+
+  if (items.length === 1) {
+    return items[0];
+  }
+
+  if (items.length === 2) {
+    return `${items[0]} and ${items[1]}`;
+  }
+
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
 function sampleCallsign(rng: () => number) {
   const airlineCodes = [
     "DAL",
@@ -320,6 +343,229 @@ function describeStrategy(blueprint: FlightBlueprint, original: FlightBlueprint)
   }
 
   return changes.length > 0 ? changes.join(" + ") : "retain original route";
+}
+
+function summarizePlanManeuver(from: FlightPlan, to: FlightPlan, callsign: string) {
+  const steps: string[] = [];
+
+  if (from.cruiseAltitudeFt !== to.cruiseAltitudeFt) {
+    steps.push(
+      `${callsign} ${to.cruiseAltitudeFt > from.cruiseAltitudeFt ? "climbs" : "descends"} to ${formatFlightLevel(to.cruiseAltitudeFt)}`,
+    );
+  }
+
+  if (from.departureTime !== to.departureTime) {
+    const deltaMinutes = Math.round((to.departureTime - from.departureTime) / 60000);
+    steps.push(
+      `${callsign} shifts ${Math.abs(deltaMinutes)} min ${deltaMinutes > 0 ? "later" : "earlier"}`,
+    );
+  }
+
+  if (
+    from.blueprint.detourDegrees !== to.blueprint.detourDegrees ||
+    from.blueprint.detourSide !== to.blueprint.detourSide
+  ) {
+    if (to.blueprint.detourDegrees > 0 && to.blueprint.detourSide !== 0) {
+      steps.push(
+        `${callsign} adds a ${to.blueprint.detourDegrees.toFixed(1)} deg ${to.blueprint.detourSide > 0 ? "east" : "west"} offset`,
+      );
+    } else {
+      steps.push(`${callsign} returns to the direct route`);
+    }
+  }
+
+  return steps.length > 0
+    ? `${joinPhrases(steps)}.`
+    : `${callsign} maintains the requested route.`;
+}
+
+function buildPlanActions(
+  from: FlightPlan,
+  to: FlightPlan,
+  callsign: string,
+): AdvisoryAction[] {
+  const actions: AdvisoryAction[] = [];
+
+  if (from.cruiseAltitudeFt !== to.cruiseAltitudeFt) {
+    actions.push({
+      kind: "altitude",
+      label: `${to.cruiseAltitudeFt > from.cruiseAltitudeFt ? "Climb" : "Descend"} to ${formatFlightLevel(to.cruiseAltitudeFt)}`,
+      detail: `${callsign} changes cruise altitude from ${formatFlightLevel(from.cruiseAltitudeFt)} to ${formatFlightLevel(to.cruiseAltitudeFt)}.`,
+    });
+  }
+
+  if (from.departureTime !== to.departureTime) {
+    const deltaMinutes = Math.round((to.departureTime - from.departureTime) / 60000);
+
+    actions.push({
+      kind: "timing",
+      label: `${deltaMinutes > 0 ? "Delay" : "Advance"} ${Math.abs(deltaMinutes)} min`,
+      detail: `${callsign} enters the corridor ${Math.abs(deltaMinutes)} min ${deltaMinutes > 0 ? "later" : "earlier"} than originally planned.`,
+    });
+  }
+
+  if (
+    from.blueprint.detourDegrees !== to.blueprint.detourDegrees ||
+    from.blueprint.detourSide !== to.blueprint.detourSide
+  ) {
+    actions.push({
+      kind: "routing",
+      label:
+        to.blueprint.detourDegrees > 0 && to.blueprint.detourSide !== 0
+          ? `Vector ${to.blueprint.detourSide > 0 ? "east" : "west"} ${to.blueprint.detourDegrees.toFixed(1)} deg`
+          : "Return direct",
+      detail:
+        to.blueprint.detourDegrees > 0 && to.blueprint.detourSide !== 0
+          ? `${callsign} adds a ${to.blueprint.detourDegrees.toFixed(1)} deg ${to.blueprint.detourSide > 0 ? "east" : "west"} offset around the conflict zone.`
+          : `${callsign} removes the detour and returns to the direct track.`,
+    });
+  }
+
+  return actions.length > 0
+    ? actions
+    : [
+        {
+          kind: "maintain",
+          label: "Maintain present course",
+          detail: `${callsign} stays on the planned route and altitude.`,
+        },
+      ];
+}
+
+function groupConflictsByFlight(conflicts: FlightConflict[]) {
+  return conflicts.reduce((groups, conflict) => {
+    const bucket = groups.get(conflict.otherFlightId) ?? [];
+
+    bucket.push(conflict);
+    groups.set(conflict.otherFlightId, bucket);
+
+    return groups;
+  }, new Map<string, FlightConflict[]>());
+}
+
+function formatConflictWindow(conflicts: FlightConflict[]) {
+  const ordered = [...conflicts].sort((left, right) => left.timestamp - right.timestamp);
+  const start = ordered[0]?.timestamp;
+  const end = ordered[ordered.length - 1]?.timestamp;
+
+  if (!start || !end) {
+    return "No active conflict window";
+  }
+
+  return start === end
+    ? `${formatClock(start)} UTC`
+    : `${formatClock(start)}-${formatClock(end)} UTC`;
+}
+
+function getHighestSeverity(conflicts: FlightConflict[]) {
+  return conflicts.some((conflict) => conflict.severity === "high")
+    ? "high"
+    : "medium";
+}
+
+function getClosestConflict(conflicts: FlightConflict[]) {
+  return conflicts.reduce((closest, conflict) => {
+    if (!closest) {
+      return conflict;
+    }
+
+    if (conflict.distanceKm < closest.distanceKm) {
+      return conflict;
+    }
+
+    if (
+      conflict.distanceKm === closest.distanceKm &&
+      conflict.altitudeDeltaFt < closest.altitudeDeltaFt
+    ) {
+      return conflict;
+    }
+
+    return closest;
+  }, conflicts[0]);
+}
+
+function chooseAltitudeTarget(
+  currentAltitudeFt: number,
+  referenceAltitudeFt: number,
+) {
+  const cruiseBands = [28000, 30000, 32000, 34000, 36000, 38000, 40000, 42000];
+  const ranked = cruiseBands
+    .filter((band) => band !== currentAltitudeFt)
+    .map((band) => ({
+      altitudeFt: band,
+      moveCost: Math.abs(band - currentAltitudeFt),
+      separationGain: Math.abs(band - referenceAltitudeFt),
+    }))
+    .filter((candidate) => candidate.separationGain >= 2000)
+    .sort((left, right) => {
+      if (left.moveCost === right.moveCost) {
+        return right.separationGain - left.separationGain;
+      }
+
+      return left.moveCost - right.moveCost;
+    });
+
+  return ranked[0]?.altitudeFt ?? null;
+}
+
+function suggestOtherAircraftAction(
+  otherFlight: FlightPlan,
+  adjustedInbound: FlightPlan,
+  residualConflicts: FlightConflict[],
+): AdvisoryAction {
+  if (residualConflicts.length === 0) {
+    return {
+      kind: "maintain",
+      label: "Maintain current route",
+      detail: `${otherFlight.callsign} can hold ${formatFlightLevel(otherFlight.cruiseAltitudeFt)} on the planned track; the inbound reroute restores separation without moving this aircraft.`,
+    };
+  }
+
+  const closestConflict = getClosestConflict(residualConflicts);
+  const altitudeTarget = chooseAltitudeTarget(
+    otherFlight.cruiseAltitudeFt,
+    adjustedInbound.cruiseAltitudeFt,
+  );
+
+  if (
+    altitudeTarget !== null &&
+    (closestConflict.altitudeDeltaFt < 900 ||
+      Math.abs(otherFlight.cruiseAltitudeFt - adjustedInbound.cruiseAltitudeFt) < 4000)
+  ) {
+    return {
+      kind: "altitude",
+      label: `${altitudeTarget > otherFlight.cruiseAltitudeFt ? "Climb" : "Descend"} to ${formatFlightLevel(altitudeTarget)}`,
+      detail: `Ask ${otherFlight.callsign} to ${altitudeTarget > otherFlight.cruiseAltitudeFt ? "climb" : "descend"} from ${formatFlightLevel(otherFlight.cruiseAltitudeFt)} to ${formatFlightLevel(altitudeTarget)} near ${formatConflictWindow(residualConflicts)} to widen vertical spacing from ${adjustedInbound.callsign}.`,
+    };
+  }
+
+  const orderedConflicts = [...residualConflicts].sort(
+    (left, right) => left.timestamp - right.timestamp,
+  );
+  const spreadMinutes = Math.max(
+    0,
+    Math.round(
+      (orderedConflicts[orderedConflicts.length - 1].timestamp -
+        orderedConflicts[0].timestamp) /
+        60000,
+    ),
+  );
+
+  if (spreadMinutes <= 12) {
+    const holdMinutes = getHighestSeverity(residualConflicts) === "high" ? 10 : 6;
+
+    return {
+      kind: "timing",
+      label: `Hold ${holdMinutes} min`,
+      detail: `Ask ${otherFlight.callsign} to absorb a ${holdMinutes}-minute delay before ${formatConflictWindow(residualConflicts)} so ${adjustedInbound.callsign} can pass the crossing point first.`,
+    };
+  }
+
+  return {
+    kind: "routing",
+    label: `Vector ${otherFlight.blueprint.detourSide >= 0 ? "west" : "east"} 3.5 deg`,
+    detail: `Ask ${otherFlight.callsign} for a short ${otherFlight.blueprint.detourSide >= 0 ? "west" : "east"} offset around ${formatConflictWindow(residualConflicts)} to create extra lateral spacing from ${adjustedInbound.callsign}.`,
+  };
 }
 
 export function buildFlightPlan(blueprint: FlightBlueprint): FlightPlan {
@@ -667,6 +913,80 @@ export function resolveFlightAgainstNetwork(
     adjustedConflicts: winningConflicts,
     strategy: winner.strategy,
     score: winningScore,
+  };
+}
+
+export function buildResolutionPlaybook(
+  original: FlightPlan,
+  adjusted: FlightPlan,
+  originalConflicts: FlightConflict[],
+  adjustedConflicts: FlightConflict[],
+  flights: FlightPlan[],
+): ResolutionPlaybook {
+  const originalGroups = groupConflictsByFlight(originalConflicts);
+  const adjustedGroups = groupConflictsByFlight(adjustedConflicts);
+  const impactedFlightIds = Array.from(
+    new Set([...originalGroups.keys(), ...adjustedGroups.keys()]),
+  );
+  const impactedFlights: CoordinationAdvisory[] = impactedFlightIds
+    .map((flightId) => {
+      const otherFlight = flights.find((flight) => flight.id === flightId);
+
+      if (!otherFlight) {
+        return null;
+      }
+
+      const conflictsBefore = originalGroups.get(flightId) ?? [];
+      const conflictsAfter = adjustedGroups.get(flightId) ?? [];
+      const activeConflicts = conflictsBefore.length > 0 ? conflictsBefore : conflictsAfter;
+      const closestBefore = conflictsBefore.length > 0 ? getClosestConflict(conflictsBefore) : null;
+      const closestAfter = conflictsAfter.length > 0 ? getClosestConflict(conflictsAfter) : null;
+      const otherAction = suggestOtherAircraftAction(
+        otherFlight,
+        adjusted,
+        conflictsAfter,
+      );
+
+      let outcome = `${otherFlight.callsign} remains clear after the inbound maneuver.`;
+
+      if (conflictsBefore.length > 0 && conflictsAfter.length === 0 && closestBefore) {
+        outcome = `Conflict cleared. The tightest original pass was ${Math.round(closestBefore.distanceKm)} km lateral and ${Math.round(closestBefore.altitudeDeltaFt)} ft vertical near ${formatClock(closestBefore.timestamp)} UTC.`;
+      } else if (conflictsBefore.length === 0 && conflictsAfter.length > 0 && closestAfter) {
+        outcome = `The inbound reroute introduces a new coordination point. The tightest remaining pass is ${Math.round(closestAfter.distanceKm)} km lateral and ${Math.round(closestAfter.altitudeDeltaFt)} ft vertical near ${formatClock(closestAfter.timestamp)} UTC.`;
+      } else if (conflictsAfter.length > 0 && closestAfter) {
+        outcome = `Residual conflict remains. The tightest remaining pass is ${Math.round(closestAfter.distanceKm)} km lateral and ${Math.round(closestAfter.altitudeDeltaFt)} ft vertical near ${formatClock(closestAfter.timestamp)} UTC, so a second aircraft instruction is recommended.`;
+      }
+
+      return {
+        flightId: otherFlight.id,
+        callsign: otherFlight.callsign,
+        route: `${otherFlight.departure.code} to ${otherFlight.arrival.code}`,
+        status: conflictsAfter.length === 0 ? "cleared" : "needs-coordination",
+        severity: getHighestSeverity(activeConflicts),
+        timeWindow: formatConflictWindow(activeConflicts),
+        conflictCountBefore: conflictsBefore.length,
+        conflictCountAfter: conflictsAfter.length,
+        otherAction,
+        outcome,
+      } satisfies CoordinationAdvisory;
+    })
+    .filter((advisory): advisory is CoordinationAdvisory => advisory !== null)
+    .sort((left, right) => {
+      if (left.status !== right.status) {
+        return left.status === "needs-coordination" ? -1 : 1;
+      }
+
+      if (left.severity !== right.severity) {
+        return left.severity === "high" ? -1 : 1;
+      }
+
+      return right.conflictCountBefore - left.conflictCountBefore;
+    });
+
+  return {
+    incomingSummary: summarizePlanManeuver(original, adjusted, adjusted.callsign),
+    incomingActions: buildPlanActions(original, adjusted, adjusted.callsign),
+    impactedFlights,
   };
 }
 
